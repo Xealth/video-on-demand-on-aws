@@ -690,8 +690,8 @@ exports[`VideoOnDemand Stack Test 1`] = `
             CookiesConfig: {
               CookieBehavior: none,
             },
-            EnableAcceptEncodingBrotli: false,
-            EnableAcceptEncodingGzip: false,
+            EnableAcceptEncodingBrotli: true,
+            EnableAcceptEncodingGzip: true,
             HeadersConfig: {
               HeaderBehavior: whitelist,
               Headers: [
@@ -754,6 +754,42 @@ exports[`VideoOnDemand Stack Test 1`] = `
               },
             ],
           },
+          CacheBehaviors: [
+            {
+              AllowedMethods: [
+                GET,
+                HEAD,
+              ],
+              CachePolicyId: {
+                Ref: CachePolicy26D8A535,
+              },
+              CachedMethods: [
+                GET,
+                HEAD,
+              ],
+              Compress: true,
+              PathPattern: *.m3u8,
+              TargetOriginId: VideoOnDemandCloudFrontToS3CloudFrontDistributionOrigin1CC6EEFFD,
+              ViewerProtocolPolicy: redirect-to-https,
+            },
+            {
+              AllowedMethods: [
+                GET,
+                HEAD,
+              ],
+              CachePolicyId: {
+                Ref: CachePolicy26D8A535,
+              },
+              CachedMethods: [
+                GET,
+                HEAD,
+              ],
+              Compress: true,
+              PathPattern: *.mpd,
+              TargetOriginId: VideoOnDemandCloudFrontToS3CloudFrontDistributionOrigin1CC6EEFFD,
+              ViewerProtocolPolicy: redirect-to-https,
+            },
+          ],
           DefaultCacheBehavior: {
             AllowedMethods: [
               GET,
@@ -793,6 +829,12 @@ exports[`VideoOnDemand Stack Test 1`] = `
                   CloudFrontToS3CloudFrontOacFB5D4E73,
                   Id,
                 ],
+              },
+              OriginShield: {
+                Enabled: true,
+                OriginShieldRegion: {
+                  Ref: AWS::Region,
+                },
               },
               S3OriginConfig: {
                 OriginAccessIdentity: ,

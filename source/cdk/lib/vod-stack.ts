@@ -414,7 +414,13 @@ export class VideoOnDemand extends cdk.Stack {
         'Access-Control-Request-Method',
         'Access-Control-Request-Headers'
       ),
-      maxTtl: cdk.Duration.seconds(0)
+      // Capped at a day, like xealth-terraform's media distribution: a video re-encoded at the same path
+      // (PreserveFilePathInOutput) can be served stale until then unless it is invalidated.
+      minTtl: cdk.Duration.seconds(0),
+      defaultTtl: cdk.Duration.days(1),
+      maxTtl: cdk.Duration.days(1),
+      enableAcceptEncodingGzip: true,
+      enableAcceptEncodingBrotli: true
     });
     const distribution = new CloudFrontToS3(this, 'CloudFrontToS3', {
       existingBucketObj: destination,
@@ -452,6 +458,27 @@ export class VideoOnDemand extends cdk.Stack {
         },
         cdk.Aws.NO_VALUE
       )
+    );
+    // Origin Shield in the bucket's region (Lacework 897).
+    cfnDistribution.addPropertyOverride('DistributionConfig.Origins.0.OriginShield', {
+      Enabled: true,
+      OriginShieldRegion: cdk.Aws.REGION
+    });
+    // HLS and DASH manifests are text that CloudFront compresses. Lacework 877 reads Compress only on
+    // ordered behaviors, so the manifests get their own, otherwise identical to the default behavior.
+    const distributionConfig = cfnDistribution.distributionConfig as cloudfront.CfnDistribution.DistributionConfigProperty;
+    const defaultBehavior = distributionConfig.defaultCacheBehavior as cloudfront.CfnDistribution.DefaultCacheBehaviorProperty;
+    cfnDistribution.addPropertyOverride(
+      'DistributionConfig.CacheBehaviors',
+      ['*.m3u8', '*.mpd'].map((pathPattern) => ({
+        PathPattern: pathPattern,
+        TargetOriginId: defaultBehavior.targetOriginId,
+        AllowedMethods: ['GET', 'HEAD'],
+        CachedMethods: ['GET', 'HEAD'],
+        CachePolicyId: cachePolicy.cachePolicyId,
+        Compress: true,
+        ViewerProtocolPolicy: 'redirect-to-https'
+      }))
     );
 
     //cdk_nag
