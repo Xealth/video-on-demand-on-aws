@@ -43,8 +43,9 @@ exports.handler = async (event) => {
         // Output folder used when PreserveFilePathInOutput is on: the input key without its extension.
         const srcKey = mediaInfo.filename || event.srcVideo;
         if (srcKey) {
-            const {dir: srcDir, name: srcName} = Path.posix.parse(srcKey);
-            event.destPathPreserved = Path.posix.join(srcDir, srcName);
+            // Strip only the extension: normalizing would map distinct keys (a//b, a/b) to one folder.
+            const ext = Path.posix.extname(srcKey);
+            event.destPathPreserved = ext ? srcKey.slice(0, -ext.length) : srcKey;
         }
 
         event.srcHeight = mediaInfo.video[0].height;

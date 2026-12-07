@@ -143,6 +143,18 @@ describe('#MEDIACONVERT::', () => {
             expect(mediaConvertClientMock.commandCalls(CreateJobTemplateCommand)).to.have.lengthOf(0);
         });
 
+        it('should find existing templates on later listJobTemplates pages', async () => {
+            mediaConvertClientMock.on(ListJobTemplatesCommand)
+                .resolvesOnce({ JobTemplates: [{ Name: 'other_template' }], NextToken: 'page2' })
+                .resolves(update_data_no_preset);
+            mediaConvertClientMock.on(UpdateJobTemplateCommand).resolves(data);
+
+            await lambda.updateTemplates(_config);
+            const updated = mediaConvertClientMock.commandCalls(UpdateJobTemplateCommand).map(c => c.args[0].input);
+            expect(updated.map(t => t.Name)).to.deep.equal(['test_Ott_720p_Avc_Aac_16x9_qvbr_no_preset']);
+            expect(mediaConvertClientMock.commandCalls(CreateJobTemplateCommand)).to.have.lengthOf(0);
+        });
+
         it('should fail when listJobTemplates throws an exception', async () => {
             mediaConvertClientMock.on(ListJobTemplatesCommand).rejects('[Error: ERROR]');
 

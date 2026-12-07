@@ -54,6 +54,14 @@ if [ "$existing_key" != "None" ]; then
   exit 1
 fi
 
+# Claim the version with a conditional write, so two builds that both passed
+# the check above cannot both upload.
+if ! aws s3api put-object --bucket "$BUCKET" --key "${PREFIX}.reserved" \
+  --if-none-match '*' >/dev/null; then
+  echo "Could not reserve ${SOLUTION_NAME}/${VERSION}/; another build may hold it." >&2
+  exit 1
+fi
+
 cd "$(dirname "$0")"
 
 echo "...........Building package"

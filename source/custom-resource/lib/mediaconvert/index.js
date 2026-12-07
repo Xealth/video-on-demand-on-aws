@@ -213,10 +213,16 @@ const Update = async (config) => {
     });
 
     let templatesNoPreset = 'false';
-    let data = await mediaconvert.listJobTemplates({ Category: CATEGORY, MaxResults: 100 });
+    const jobTemplates = [];
+    let nextToken;
+    do {
+        const page = await mediaconvert.listJobTemplates({ Category: CATEGORY, MaxResults: 100, NextToken: nextToken });
+        jobTemplates.push(...(page.JobTemplates || []));
+        nextToken = page.NextToken;
+    } while (nextToken);
 
     // Check if the current templates are MediaPackage are from 5.2.0 (no presets) or not.
-    data.JobTemplates.forEach(template => {
+    jobTemplates.forEach(template => {
         if (template.Name.includes(config.StackName) && template.Name.includes("_no_preset")) {
             templatesNoPreset = 'true';
         }
@@ -228,7 +234,7 @@ const Update = async (config) => {
         await _createTemplates(mediaconvert, qvbrTemplatesNoPreset, config.StackName);
         await _createTemplates(mediaconvert, mediaPackageTemplatesNoPreset, config.StackName);
     } else {
-        const existingNames = data.JobTemplates.map(template => template.Name);
+        const existingNames = jobTemplates.map(template => template.Name);
         await _updateTemplates(mediaconvert, qvbrTemplatesNoPreset, config.StackName, existingNames);
         await _updateTemplates(mediaconvert, mediaPackageTemplatesNoPreset, config.StackName, existingNames);
     }

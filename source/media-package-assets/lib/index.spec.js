@@ -72,6 +72,21 @@ describe('#INGEST::', () => {
             expect(response.egressEndpoints['DASH']).to.equal('https://DABCDEF0123456.cloudfront.net/out/index.mpd');
         });
 
+        it('should build egress endpoints on the custom DNS when set', async () => {
+            mediaPackageVodClientMock.on(CreateAssetCommand).resolves(createAssetResponse);
+
+            const event = {
+                guid: 'ce791447-277c-4a8c-9a0d-c3ed28b495ea',
+                srcVideo: 'video.mp4',
+                hlsPlaylist: 's3://my-bucket/video.m3u8',
+                cloudFront: 'DABCDEF0123456.cloudfront.net',
+                cloudFrontCustomDns: 'videos.example.com'
+            };
+
+            const response = await lambda.handler(event);
+            expect(response.egressEndpoints['HLS']).to.equal('https://videos.example.com/out/index.m3u8');
+        });
+
         it('should fail when createAsset throws an exception', async () => {
             mediaPackageVodClientMock.on(CreateAssetCommand).rejects('some error');
             lambdaClientMock.on(InvokeCommand).resolves();

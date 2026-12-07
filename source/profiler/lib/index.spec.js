@@ -84,6 +84,13 @@ describe('#PROFILER::', () => {
         expect(response.destPathPreserved).to.equal('clip');
     });
 
+    it('should keep repeated slashes so distinct input keys get distinct output folders', async () => {
+        dynamoDBDocumentClientMock.on(GetCommand).resolves(withFilename('a//b/clip.mp4'));
+
+        const response = await lambda.handler(_event);
+        expect(response.destPathPreserved).to.equal('a//b/clip');
+    });
+
     it('should fall back to srcVideo when mediainfo has no filename', async () => {
         dynamoDBDocumentClientMock.on(GetCommand).resolves({
             Item: { ...withFilename(undefined).Item, srcVideo: 'a/b/clip.mp4' }
