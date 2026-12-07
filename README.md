@@ -224,7 +224,7 @@ This fork adds the following to the upstream guidance:
   `*.cloudfront.net` domain.
 * **MP4 output:** the QVBR job templates include an MP4 file group.
 * **Thumbnail only:** frame capture is on by default (`FrameCapture=Yes`) and is capped at a single
-  frame per video (`GENERATE_THUMBNAIL_ONLY` in `source/encode/index.js`).
+  frame per video (`MAX_FRAME_CAPTURE` in `source/encode/index.js`).
 * **Input CORS:** the source bucket allows `GET` from any origin.
 
 To build and upload a release for a Xealth environment, set `XEALTH_STAGING_ACCOUNT_ID` or
