@@ -106,6 +106,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
           Parameters: [
             CustomCloudFrontDns,
             AcmCertificateArn,
+            CloudFrontLogsBucket,
           ],
         },
       ],
@@ -118,6 +119,9 @@ exports[`VideoOnDemand Stack Test 1`] = `
         },
         AdminEmail: {
           default: Notification email address,
+        },
+        CloudFrontLogsBucket: {
+          default: CloudFront logs S3 bucket name,
         },
         CustomCloudFrontDns: {
           default: CloudFront custom DNS (optional),
@@ -175,6 +179,41 @@ exports[`VideoOnDemand Stack Test 1`] = `
         ],
       },
     },
+    CloudFrontDistributionArn: {
+      Description: ARN of the CloudFront distribution. xealth-terraform grants it s3:GetObject in the output bucket policy (Origin Access Control).,
+      Export: {
+        Name: {
+          Fn::Join: [
+            ,
+            [
+              {
+                Ref: AWS::StackName,
+              },
+              :CloudFrontDistributionArn,
+            ],
+          ],
+        },
+      },
+      Value: {
+        Fn::Join: [
+          ,
+          [
+            arn:,
+            {
+              Ref: AWS::Partition,
+            },
+            :cloudfront::,
+            {
+              Ref: AWS::AccountId,
+            },
+            :distribution/,
+            {
+              Ref: CloudFrontDistributionBA64CE3A,
+            },
+          ],
+        ],
+      },
+    },
     CloudFrontDomainName: {
       Description: CloudFront Domain Name,
       Export: {
@@ -192,7 +231,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
       },
       Value: {
         Fn::GetAtt: [
-          CloudFrontToS3CloudFrontDistribution241D9866,
+          CloudFrontDistributionBA64CE3A,
           DomainName,
         ],
       },
@@ -213,7 +252,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
         },
       },
       Value: {
-        Ref: Destination920A3C57,
+        Ref: OutputS3Bucket,
       },
     },
     DynamoDBTableName: {
@@ -273,7 +312,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
         },
       },
       Value: {
-        Ref: Source71E471F1,
+        Ref: InputS3Bucket,
       },
     },
     SqsArn: {
@@ -339,6 +378,10 @@ exports[`VideoOnDemand Stack Test 1`] = `
       Description: Email address for SNS notifications (subscribed users will receive ingest, publishing, and error notifications),
       Type: String,
     },
+    CloudFrontLogsBucket: {
+      Description: Name of the existing S3 bucket the CloudFront distribution writes standard logs to,
+      Type: String,
+    },
     CustomCloudFrontDns: {
       Default: ,
       Description: DNS assigned to the Cloudfront serving the transcoded content,
@@ -391,11 +434,11 @@ exports[`VideoOnDemand Stack Test 1`] = `
       Type: String,
     },
     InputS3Bucket: {
-      Description: Name of the video input S3 bucket,
+      Description: Name of the existing video input S3 bucket (xealth-terraform cms_media_serving creates it),
       Type: String,
     },
     OutputS3Bucket: {
-      Description: Name of the video output S3 bucket,
+      Description: Name of the existing video output S3 bucket (xealth-terraform cms_media_serving creates it),
       Type: String,
     },
     PreserveFilePathInOutput: {
@@ -561,11 +604,13 @@ exports[`VideoOnDemand Stack Test 1`] = `
                 Fn::Join: [
                   ,
                   [
+                    arn:,
                     {
-                      Fn::GetAtt: [
-                        Source71E471F1,
-                        Arn,
-                      ],
+                      Ref: AWS::Partition,
+                    },
+                    :s3:::,
+                    {
+                      Ref: InputS3Bucket,
                     },
                     /*,
                   ],
@@ -690,8 +735,8 @@ exports[`VideoOnDemand Stack Test 1`] = `
             CookiesConfig: {
               CookieBehavior: none,
             },
-            EnableAcceptEncodingBrotli: false,
-            EnableAcceptEncodingGzip: false,
+            EnableAcceptEncodingBrotli: true,
+            EnableAcceptEncodingGzip: true,
             HeadersConfig: {
               HeaderBehavior: whitelist,
               Headers: [
@@ -708,7 +753,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
       },
       Type: AWS::CloudFront::CachePolicy,
     },
-    CloudFrontToS3CloudFrontDistribution241D9866: {
+    CloudFrontDistributionBA64CE3A: {
       Metadata: {
         cdk_nag: {
           rules_to_suppress: [
@@ -726,15 +771,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
             },
             {
               id: AwsSolutions-CFR7,
-              reason: False alarm. The AWS-cloudfront-s3 solutions construct provides Origin-Access-Control by default.,
-            },
-          ],
-        },
-        cfn_nag: {
-          rules_to_suppress: [
-            {
-              id: W70,
-              reason: Since the distribution uses the CloudFront domain name, CloudFront automatically sets the security policy to TLSv1 regardless of the value of MinimumProtocolVersion,
+              reason: False alarm. The origin uses S3BucketOrigin.withOriginAccessControl.,
             },
           ],
         },
@@ -754,6 +791,34 @@ exports[`VideoOnDemand Stack Test 1`] = `
               },
             ],
           },
+          CacheBehaviors: [
+            {
+              AllowedMethods: [
+                GET,
+                HEAD,
+              ],
+              CachePolicyId: {
+                Ref: CachePolicy26D8A535,
+              },
+              Compress: true,
+              PathPattern: *.m3u8,
+              TargetOriginId: VideoOnDemandCloudFrontDistributionOrigin1B5FF1727,
+              ViewerProtocolPolicy: redirect-to-https,
+            },
+            {
+              AllowedMethods: [
+                GET,
+                HEAD,
+              ],
+              CachePolicyId: {
+                Ref: CachePolicy26D8A535,
+              },
+              Compress: true,
+              PathPattern: *.mpd,
+              TargetOriginId: VideoOnDemandCloudFrontDistributionOrigin1B5FF1727,
+              ViewerProtocolPolicy: redirect-to-https,
+            },
+          ],
           DefaultCacheBehavior: {
             AllowedMethods: [
               GET,
@@ -763,18 +828,22 @@ exports[`VideoOnDemand Stack Test 1`] = `
               Ref: CachePolicy26D8A535,
             },
             Compress: true,
-            TargetOriginId: VideoOnDemandCloudFrontToS3CloudFrontDistributionOrigin1CC6EEFFD,
+            TargetOriginId: VideoOnDemandCloudFrontDistributionOrigin1B5FF1727,
             ViewerProtocolPolicy: redirect-to-https,
           },
-          DefaultRootObject: index.html,
           Enabled: true,
           HttpVersion: http2,
           IPV6Enabled: true,
           Logging: {
             Bucket: {
-              Fn::GetAtt: [
-                Logs6819BB44,
-                RegionalDomainName,
+              Fn::Join: [
+                ,
+                [
+                  {
+                    Ref: CloudFrontLogsBucket,
+                  },
+                  .s3.amazonaws.com,
+                ],
               ],
             },
             Prefix: cloudfront-logs/,
@@ -782,17 +851,35 @@ exports[`VideoOnDemand Stack Test 1`] = `
           Origins: [
             {
               DomainName: {
-                Fn::GetAtt: [
-                  Destination920A3C57,
-                  RegionalDomainName,
+                Fn::Join: [
+                  ,
+                  [
+                    {
+                      Ref: OutputS3Bucket,
+                    },
+                    .s3.,
+                    {
+                      Ref: AWS::Region,
+                    },
+                    .,
+                    {
+                      Ref: AWS::URLSuffix,
+                    },
+                  ],
                 ],
               },
-              Id: VideoOnDemandCloudFrontToS3CloudFrontDistributionOrigin1CC6EEFFD,
+              Id: VideoOnDemandCloudFrontDistributionOrigin1B5FF1727,
               OriginAccessControlId: {
                 Fn::GetAtt: [
-                  CloudFrontToS3CloudFrontOacFB5D4E73,
+                  CloudFrontDistributionOrigin1S3OriginAccessControlD0BFFDCA,
                   Id,
                 ],
+              },
+              OriginShield: {
+                Enabled: true,
+                OriginShieldRegion: {
+                  Ref: AWS::Region,
+                },
               },
               S3OriginConfig: {
                 OriginAccessIdentity: ,
@@ -825,31 +912,10 @@ exports[`VideoOnDemand Stack Test 1`] = `
       },
       Type: AWS::CloudFront::Distribution,
     },
-    CloudFrontToS3CloudFrontOacFB5D4E73: {
+    CloudFrontDistributionOrigin1S3OriginAccessControlD0BFFDCA: {
       Properties: {
         OriginAccessControlConfig: {
-          Description: Origin access control provisioned by aws-cloudfront-s3,
-          Name: {
-            Fn::Join: [
-              ,
-              [
-                aws-cloudfront-s3-CloutToS3-,
-                {
-                  Fn::Select: [
-                    2,
-                    {
-                      Fn::Split: [
-                        /,
-                        {
-                          Ref: AWS::StackId,
-                        },
-                      ],
-                    },
-                  ],
-                },
-              ],
-            ],
-          },
+          Name: VideoOnDemandCloudFrontDistrOrigin1S3OriginAccessControlC7704F0A,
           OriginAccessControlOriginType: s3,
           SigningBehavior: always,
           SigningProtocol: sigv4,
@@ -992,9 +1058,18 @@ exports[`VideoOnDemand Stack Test 1`] = `
               ],
               Effect: Allow,
               Resource: {
-                Fn::GetAtt: [
-                  Source71E471F1,
-                  Arn,
+                Fn::Join: [
+                  ,
+                  [
+                    arn:,
+                    {
+                      Ref: AWS::Partition,
+                    },
+                    :s3:::,
+                    {
+                      Ref: InputS3Bucket,
+                    },
+                  ],
                 ],
               },
             },
@@ -1145,7 +1220,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
                     },
                     :distribution/,
                     {
-                      Ref: CloudFrontToS3CloudFrontDistribution241D9866,
+                      Ref: CloudFrontDistributionBA64CE3A,
                     },
                   ],
                 ],
@@ -1199,217 +1274,6 @@ exports[`VideoOnDemand Stack Test 1`] = `
         ],
       },
       Type: AWS::IAM::Role,
-    },
-    Destination920A3C57: {
-      DeletionPolicy: Retain,
-      Metadata: {
-        cdk_nag: {
-          rules_to_suppress: [
-            {
-              id: AwsSolutions-S10,
-              reason: Bucket is private and is not using HTTP,
-            },
-          ],
-        },
-      },
-      Properties: {
-        BucketEncryption: {
-          ServerSideEncryptionConfiguration: [
-            {
-              ServerSideEncryptionByDefault: {
-                SSEAlgorithm: AES256,
-              },
-            },
-          ],
-        },
-        BucketName: {
-          Ref: OutputS3Bucket,
-        },
-        CorsConfiguration: {
-          CorsRules: [
-            {
-              AllowedHeaders: [
-                *,
-              ],
-              AllowedMethods: [
-                GET,
-              ],
-              AllowedOrigins: [
-                *,
-              ],
-              MaxAge: 3000,
-            },
-          ],
-        },
-        LoggingConfiguration: {
-          DestinationBucketName: {
-            Ref: Logs6819BB44,
-          },
-          LogFilePrefix: destination-bucket-logs/,
-        },
-        PublicAccessBlockConfiguration: {
-          BlockPublicAcls: true,
-          BlockPublicPolicy: true,
-          IgnorePublicAcls: true,
-          RestrictPublicBuckets: true,
-        },
-        Tags: [
-          {
-            Key: SolutionId,
-            Value: SO9674,
-          },
-        ],
-        VersioningConfiguration: {
-          Status: Enabled,
-        },
-      },
-      Type: AWS::S3::Bucket,
-      UpdateReplacePolicy: Retain,
-    },
-    DestinationPolicy7982387E: {
-      Metadata: {
-        cdk_nag: {
-          rules_to_suppress: [
-            {
-              id: AwsSolutions-S10,
-              reason: Bucket is private and is not using HTTP,
-            },
-          ],
-        },
-        cfn_nag: {
-          rules_to_suppress: [
-            {
-              id: F16,
-              reason: Public website bucket policy requires a wildcard principal,
-            },
-          ],
-        },
-      },
-      Properties: {
-        Bucket: {
-          Ref: Destination920A3C57,
-        },
-        PolicyDocument: {
-          Statement: [
-            {
-              Action: s3:*,
-              Condition: {
-                Bool: {
-                  aws:SecureTransport: false,
-                },
-              },
-              Effect: Deny,
-              Principal: {
-                AWS: *,
-              },
-              Resource: [
-                {
-                  Fn::GetAtt: [
-                    Destination920A3C57,
-                    Arn,
-                  ],
-                },
-                {
-                  Fn::Join: [
-                    ,
-                    [
-                      {
-                        Fn::GetAtt: [
-                          Destination920A3C57,
-                          Arn,
-                        ],
-                      },
-                      /*,
-                    ],
-                  ],
-                },
-              ],
-            },
-            {
-              Action: s3:GetObject,
-              Condition: {
-                StringEquals: {
-                  AWS:SourceArn: {
-                    Fn::Join: [
-                      ,
-                      [
-                        arn:,
-                        {
-                          Ref: AWS::Partition,
-                        },
-                        :cloudfront::,
-                        {
-                          Ref: AWS::AccountId,
-                        },
-                        :distribution/,
-                        {
-                          Ref: CloudFrontToS3CloudFrontDistribution241D9866,
-                        },
-                      ],
-                    ],
-                  },
-                },
-              },
-              Effect: Allow,
-              Principal: {
-                Service: cloudfront.amazonaws.com,
-              },
-              Resource: {
-                Fn::Join: [
-                  ,
-                  [
-                    {
-                      Fn::GetAtt: [
-                        Destination920A3C57,
-                        Arn,
-                      ],
-                    },
-                    /*,
-                  ],
-                ],
-              },
-            },
-            {
-              Action: s3:ListBucket,
-              Condition: {
-                StringEquals: {
-                  AWS:SourceArn: {
-                    Fn::Join: [
-                      ,
-                      [
-                        arn:,
-                        {
-                          Ref: AWS::Partition,
-                        },
-                        :cloudfront::,
-                        {
-                          Ref: AWS::AccountId,
-                        },
-                        :distribution/,
-                        {
-                          Ref: CloudFrontToS3CloudFrontDistribution241D9866,
-                        },
-                      ],
-                    ],
-                  },
-                },
-              },
-              Effect: Allow,
-              Principal: {
-                Service: cloudfront.amazonaws.com,
-              },
-              Resource: {
-                Fn::GetAtt: [
-                  Destination920A3C57,
-                  Arn,
-                ],
-              },
-            },
-          ],
-          Version: 2012-10-17,
-        },
-      },
-      Type: AWS::S3::BucketPolicy,
     },
     DynamoDBTable59784FC0: {
       DeletionPolicy: Retain,
@@ -2426,7 +2290,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
             },
             CloudFront: {
               Fn::GetAtt: [
-                CloudFrontToS3CloudFrontDistribution241D9866,
+                CloudFrontDistributionBA64CE3A,
                 DomainName,
               ],
             },
@@ -2434,7 +2298,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
               Ref: CustomCloudFrontDns,
             },
             Destination: {
-              Ref: Destination920A3C57,
+              Ref: OutputS3Bucket,
             },
             EnableMediaPackage: {
               Fn::If: [
@@ -2561,7 +2425,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
             },
             SOLUTION_IDENTIFIER: AwsSolution/SO9674/%%VERSION%%,
             Source: {
-              Ref: Source71E471F1,
+              Ref: InputS3Bucket,
             },
             WorkflowName: {
               Ref: AWS::StackName,
@@ -2618,11 +2482,13 @@ exports[`VideoOnDemand Stack Test 1`] = `
                 Fn::Join: [
                   ,
                   [
+                    arn:,
                     {
-                      Fn::GetAtt: [
-                        Source71E471F1,
-                        Arn,
-                      ],
+                      Ref: AWS::Partition,
+                    },
+                    :s3:::,
+                    {
+                      Ref: InputS3Bucket,
                     },
                     /*,
                   ],
@@ -2722,118 +2588,6 @@ exports[`VideoOnDemand Stack Test 1`] = `
       },
       Type: AWS::IAM::Role,
     },
-    Logs6819BB44: {
-      DeletionPolicy: Retain,
-      Metadata: {
-        cdk_nag: {
-          rules_to_suppress: [
-            {
-              id: AwsSolutions-S1,
-              reason: Used to store access logs for other buckets,
-            },
-            {
-              id: AwsSolutions-S10,
-              reason: Bucket is private and is not using HTTP,
-            },
-          ],
-        },
-        cfn_nag: {
-          rules_to_suppress: [
-            {
-              id: W35,
-              reason: Used to store access logs for other buckets,
-            },
-            {
-              id: W51,
-              reason: Bucket does not need a bucket policy,
-            },
-          ],
-        },
-      },
-      Properties: {
-        AccessControl: LogDeliveryWrite,
-        BucketEncryption: {
-          ServerSideEncryptionConfiguration: [
-            {
-              ServerSideEncryptionByDefault: {
-                SSEAlgorithm: AES256,
-              },
-            },
-          ],
-        },
-        OwnershipControls: {
-          Rules: [
-            {
-              ObjectOwnership: ObjectWriter,
-            },
-          ],
-        },
-        PublicAccessBlockConfiguration: {
-          BlockPublicAcls: true,
-          BlockPublicPolicy: true,
-          IgnorePublicAcls: true,
-          RestrictPublicBuckets: true,
-        },
-        Tags: [
-          {
-            Key: SolutionId,
-            Value: SO9674,
-          },
-        ],
-        VersioningConfiguration: {
-          Status: Enabled,
-        },
-      },
-      Type: AWS::S3::Bucket,
-      UpdateReplacePolicy: Retain,
-    },
-    LogsPolicy90DB40C9: {
-      Properties: {
-        Bucket: {
-          Ref: Logs6819BB44,
-        },
-        PolicyDocument: {
-          Statement: [
-            {
-              Action: s3:*,
-              Condition: {
-                Bool: {
-                  aws:SecureTransport: false,
-                },
-              },
-              Effect: Deny,
-              Principal: {
-                AWS: *,
-              },
-              Resource: [
-                {
-                  Fn::GetAtt: [
-                    Logs6819BB44,
-                    Arn,
-                  ],
-                },
-                {
-                  Fn::Join: [
-                    ,
-                    [
-                      {
-                        Fn::GetAtt: [
-                          Logs6819BB44,
-                          Arn,
-                        ],
-                      },
-                      /*,
-                    ],
-                  ],
-                },
-              ],
-            },
-          ],
-          Version: 2012-10-17,
-        },
-      },
-      Type: AWS::S3::BucketPolicy,
-    },
     MediaConvertEndPoint: {
       DeletionPolicy: Delete,
       Properties: {
@@ -2873,11 +2627,13 @@ exports[`VideoOnDemand Stack Test 1`] = `
                   Fn::Join: [
                     ,
                     [
+                      arn:,
                       {
-                        Fn::GetAtt: [
-                          Source71E471F1,
-                          Arn,
-                        ],
+                        Ref: AWS::Partition,
+                      },
+                      :s3:::,
+                      {
+                        Ref: InputS3Bucket,
                       },
                       /*,
                     ],
@@ -2887,11 +2643,13 @@ exports[`VideoOnDemand Stack Test 1`] = `
                   Fn::Join: [
                     ,
                     [
+                      arn:,
                       {
-                        Fn::GetAtt: [
-                          Destination920A3C57,
-                          Arn,
-                        ],
+                        Ref: AWS::Partition,
+                      },
+                      :s3:::,
+                      {
+                        Ref: OutputS3Bucket,
                       },
                       /*,
                     ],
@@ -3120,11 +2878,13 @@ exports[`VideoOnDemand Stack Test 1`] = `
                 Fn::Join: [
                   ,
                   [
+                    arn:,
                     {
-                      Fn::GetAtt: [
-                        Source71E471F1,
-                        Arn,
-                      ],
+                      Ref: AWS::Partition,
+                    },
+                    :s3:::,
+                    {
+                      Ref: InputS3Bucket,
                     },
                     /*,
                   ],
@@ -3460,7 +3220,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
       DeletionPolicy: Delete,
       Properties: {
         DistributionId: {
-          Ref: CloudFrontToS3CloudFrontDistribution241D9866,
+          Ref: CloudFrontDistributionBA64CE3A,
         },
         EnableMediaPackage: {
           Fn::If: [
@@ -3518,20 +3278,31 @@ exports[`VideoOnDemand Stack Test 1`] = `
               Effect: Allow,
               Resource: [
                 {
-                  Fn::GetAtt: [
-                    Destination920A3C57,
-                    Arn,
+                  Fn::Join: [
+                    ,
+                    [
+                      arn:,
+                      {
+                        Ref: AWS::Partition,
+                      },
+                      :s3:::,
+                      {
+                        Ref: OutputS3Bucket,
+                      },
+                    ],
                   ],
                 },
                 {
                   Fn::Join: [
                     ,
                     [
+                      arn:,
                       {
-                        Fn::GetAtt: [
-                          Destination920A3C57,
-                          Arn,
-                        ],
+                        Ref: AWS::Partition,
+                      },
+                      :s3:::,
+                      {
+                        Ref: OutputS3Bucket,
                       },
                       /*,
                     ],
@@ -3711,9 +3482,18 @@ exports[`VideoOnDemand Stack Test 1`] = `
               Action: s3:ListBucket,
               Effect: Allow,
               Resource: {
-                Fn::GetAtt: [
-                  Destination920A3C57,
-                  Arn,
+                Fn::Join: [
+                  ,
+                  [
+                    arn:,
+                    {
+                      Ref: AWS::Partition,
+                    },
+                    :s3:::,
+                    {
+                      Ref: OutputS3Bucket,
+                    },
+                  ],
                 ],
               },
             },
@@ -4214,7 +3994,7 @@ exports[`VideoOnDemand Stack Test 1`] = `
           ],
         },
         Source: {
-          Ref: Source71E471F1,
+          Ref: InputS3Bucket,
         },
         WorkflowTrigger: {
           Ref: WorkflowTrigger,
@@ -4459,187 +4239,6 @@ exports[`VideoOnDemand Stack Test 1`] = `
         },
       },
       Type: AWS::SNS::Subscription,
-    },
-    Source71E471F1: {
-      DeletionPolicy: Retain,
-      Metadata: {
-        cdk_nag: {
-          rules_to_suppress: [
-            {
-              id: AwsSolutions-S10,
-              reason: Bucket is private and is not using HTTP,
-            },
-          ],
-        },
-        cfn_nag: {
-          rules_to_suppress: [
-            {
-              id: W51,
-              reason: Bucket does not need a bucket policy,
-            },
-          ],
-        },
-      },
-      Properties: {
-        BucketEncryption: {
-          ServerSideEncryptionConfiguration: [
-            {
-              ServerSideEncryptionByDefault: {
-                SSEAlgorithm: AES256,
-              },
-            },
-          ],
-        },
-        BucketName: {
-          Ref: InputS3Bucket,
-        },
-        CorsConfiguration: {
-          CorsRules: [
-            {
-              AllowedHeaders: [
-                *,
-              ],
-              AllowedMethods: [
-                GET,
-              ],
-              AllowedOrigins: [
-                *,
-              ],
-              MaxAge: 3000,
-            },
-          ],
-        },
-        LifecycleConfiguration: {
-          Rules: [
-            {
-              Id: {
-                Fn::Join: [
-                  ,
-                  [
-                    {
-                      Ref: AWS::StackName,
-                    },
-                    -source-archive,
-                  ],
-                ],
-              },
-              Status: Enabled,
-              TagFilters: [
-                {
-                  Key: {
-                    Ref: AWS::StackName,
-                  },
-                  Value: GLACIER,
-                },
-              ],
-              Transitions: [
-                {
-                  StorageClass: GLACIER,
-                  TransitionInDays: 1,
-                },
-              ],
-            },
-            {
-              Id: {
-                Fn::Join: [
-                  ,
-                  [
-                    {
-                      Ref: AWS::StackName,
-                    },
-                    -source-deep-archive,
-                  ],
-                ],
-              },
-              Status: Enabled,
-              TagFilters: [
-                {
-                  Key: {
-                    Ref: AWS::StackName,
-                  },
-                  Value: DEEP_ARCHIVE,
-                },
-              ],
-              Transitions: [
-                {
-                  StorageClass: DEEP_ARCHIVE,
-                  TransitionInDays: 1,
-                },
-              ],
-            },
-          ],
-        },
-        LoggingConfiguration: {
-          DestinationBucketName: {
-            Ref: Logs6819BB44,
-          },
-          LogFilePrefix: source-bucket-logs/,
-        },
-        PublicAccessBlockConfiguration: {
-          BlockPublicAcls: true,
-          BlockPublicPolicy: true,
-          IgnorePublicAcls: true,
-          RestrictPublicBuckets: true,
-        },
-        Tags: [
-          {
-            Key: SolutionId,
-            Value: SO9674,
-          },
-        ],
-        VersioningConfiguration: {
-          Status: Enabled,
-        },
-      },
-      Type: AWS::S3::Bucket,
-      UpdateReplacePolicy: Retain,
-    },
-    SourcePolicyE5AB5F73: {
-      Properties: {
-        Bucket: {
-          Ref: Source71E471F1,
-        },
-        PolicyDocument: {
-          Statement: [
-            {
-              Action: s3:*,
-              Condition: {
-                Bool: {
-                  aws:SecureTransport: false,
-                },
-              },
-              Effect: Deny,
-              Principal: {
-                AWS: *,
-              },
-              Resource: [
-                {
-                  Fn::GetAtt: [
-                    Source71E471F1,
-                    Arn,
-                  ],
-                },
-                {
-                  Fn::Join: [
-                    ,
-                    [
-                      {
-                        Fn::GetAtt: [
-                          Source71E471F1,
-                          Arn,
-                        ],
-                      },
-                      /*,
-                    ],
-                  ],
-                },
-              ],
-            },
-          ],
-          Version: 2012-10-17,
-        },
-      },
-      Type: AWS::S3::BucketPolicy,
     },
     SqsQueue13597403: {
       DeletionPolicy: Delete,

@@ -214,8 +214,16 @@ For more detail please see [Accelerated Transcoding][accelerated-transcoding].
 ## Xealth customizations
 This fork adds the following to the upstream guidance:
 
-* **Named buckets:** the `InputS3Bucket` and `OutputS3Bucket` parameters set the source and destination
-  bucket names.
+* **Terraform-owned buckets:** the stack creates no buckets. xealth-terraform's `cms_media_serving`
+  creates the input and output buckets and passes their names in `InputS3Bucket` and `OutputS3Bucket`.
+  Terraform owns their encryption, versioning, TLS-only policy, access logging, CORS and lifecycle rules.
+  The stack writes only the input bucket's event notification (the `S3Config` custom resource).
+  `CloudFrontLogsBucket` names an existing bucket for CloudFront standard logs; it must allow ACLs.
+  The distribution reads the output bucket through Origin Access Control. Terraform grants
+  `cloudfront.amazonaws.com` `s3:GetObject` on the output bucket, limited by `AWS:SourceArn` to the
+  stack's `CloudFrontDistributionArn` output.
+  `Glacier` archiving relies on lifecycle rules the stack no longer creates, so keep it `DISABLED`
+  unless Terraform adds them.
 * **Preserved paths:** `PreserveFilePathInOutput` (default `Yes`) mirrors the input key in the output
   key (`a/b/clip.mp4` is written under `a/b/clip/`). The v5 deployment wrote bucket-root inputs under a
   leading `/`; v6 does not. Neither environment had bucket-root inputs when this changed.
@@ -225,7 +233,6 @@ This fork adds the following to the upstream guidance:
 * **MP4 output:** the QVBR job templates include an MP4 file group.
 * **Thumbnail only:** frame capture is on by default (`FrameCapture=Yes`) and is capped at a single
   frame per video (`MAX_FRAME_CAPTURE` in `source/encode/index.js`).
-* **Input CORS:** the source bucket allows `GET` from any origin.
 
 To build and upload a release for a Xealth environment, set `XEALTH_STAGING_ACCOUNT_ID` or
 `XEALTH_PRODUCTION_ACCOUNT_ID` and run:
