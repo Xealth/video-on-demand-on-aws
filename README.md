@@ -61,8 +61,8 @@ input-validate lambda function (which is the first step in the ingest process).
 * **MediaConvert_Template_720p:**	The name of the SD template in MediaConvert
 * **Source:**	The name of the source S3 bucket
 * **WorkflowName:**	Used to tag all of the MediaConvert encoding jobs
-* **acceleratedTranscoding** Enabled Accelerated Transcoding in MediaConvert. options include
-  ENABLE, DISABLED, PREFERRED. for more details please see:
+* **acceleratedTranscoding** Enables Accelerated Transcoding in MediaConvert. Options are
+  ENABLED, DISABLED and PREFERRED. For more details, see
   [Accelerated Transcoding][accelerated-transcoding].
 * **enableSns** Send SNS notifications for the workflow results.
 * **enableSqs** Send the workflow results to an SQS queue
