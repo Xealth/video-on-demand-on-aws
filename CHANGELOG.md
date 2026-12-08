@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Buckets (Xealth, INFOSEC-14444): the stack no longer creates the input, output or logs buckets.
+  xealth-terraform creates them and passes their names in; the new `CloudFrontLogsBucket` parameter names
+  the bucket for CloudFront logs, and the new `CloudFrontDistributionArn` output is what Terraform grants
+  read access on the output bucket.
+- CloudFront (Xealth, INFOSEC-14444): the distribution is built with CDK's `Distribution` and Origin Access
+  Control instead of the `aws-cloudfront-s3` solutions construct. Origin Shield is on in the stack's region;
+  `*.m3u8` and `*.mpd` get their own compressing cache behaviors; the cache policy caps TTLs at one day and
+  turns on gzip and Brotli.
+
+## [6.1.18] - 2026-06-02
+
+### Fixed
+
+- Fixed typo in source-bucket lifecycle id suffix (#256)
+
+### Security
+
+- Security updates for npm packages
+
 ## [6.1.17] - 2026-03-31
 
 ### Security

@@ -14,6 +14,7 @@
 const { DynamoDBDocument } = require("@aws-sdk/lib-dynamodb");
 const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
 const error = require('./lib/error.js');
+const Path = require('path');
 
 exports.handler = async (event) => {
     console.log(`REQUEST:: ${JSON.stringify(event, null, 2)}`);
@@ -39,6 +40,14 @@ exports.handler = async (event) => {
         });
 
         let mediaInfo = JSON.parse(event.srcMediainfo);
+        // Output folder used when PreserveFilePathInOutput is on: the input key without its extension.
+        const srcKey = mediaInfo.filename || event.srcVideo;
+        if (srcKey) {
+            // Strip only the extension: normalizing would map distinct keys (a//b, a/b) to one folder.
+            const ext = Path.posix.extname(srcKey);
+            event.destPathPreserved = ext ? srcKey.slice(0, -ext.length) : srcKey;
+        }
+
         event.srcHeight = mediaInfo.video[0].height;
         event.srcWidth = mediaInfo.video[0].width;
 

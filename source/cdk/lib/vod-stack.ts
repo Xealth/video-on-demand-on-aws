@@ -26,7 +26,7 @@ import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
 import * as tasks from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
-import { CloudFrontToS3 } from '@aws-solutions-constructs/aws-cloudfront-s3';
+import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import { NagSuppressions } from 'cdk-nag';
 
 export class VideoOnDemand extends cdk.Stack {
@@ -63,7 +63,7 @@ export class VideoOnDemand extends cdk.Stack {
     const frameCapture = new cdk.CfnParameter(this, 'FrameCapture', {
       type: 'String',
       description: 'If enabled, frame capture is added to the job submitted to MediaConvert',
-      default: 'No',
+      default: 'Yes',
       allowedValues: ['Yes', 'No']
     });
     const enableMediaPackage = new cdk.CfnParameter(this, 'EnableMediaPackage', {
@@ -90,6 +90,35 @@ export class VideoOnDemand extends cdk.Stack {
       default: 'PREFERRED',
       allowedValues: ['ENABLED', 'DISABLED', 'PREFERRED']
     });
+    const preserveFilePathInOutput = new cdk.CfnParameter(this, 'PreserveFilePathInOutput', {
+      type: 'String',
+      description: 'Preserves the input file\'s path in the output folder. For example, input file in s3://inputBucket/path1/path2/file1.mp4 will generate output s3://outputBucket/path1/path2/file1/mp4/file1.mp4 and s3://outputBucket/path1/path2/file1/mp4/hls',
+      default: 'Yes',
+      allowedValues: ['Yes', 'No']
+    });
+    const inputS3Bucket = new cdk.CfnParameter(this, 'InputS3Bucket', {
+      type: 'String',
+      description: 'Name of the existing video input S3 bucket (xealth-terraform cms_media_serving creates it)'
+    });
+    const outputS3Bucket = new cdk.CfnParameter(this, 'OutputS3Bucket', {
+      type: 'String',
+      description: 'Name of the existing video output S3 bucket (xealth-terraform cms_media_serving creates it)'
+    });
+    const cloudFrontLogsBucket = new cdk.CfnParameter(this, 'CloudFrontLogsBucket', {
+      type: 'String',
+      description: 'Name of the existing S3 bucket the CloudFront distribution writes standard logs to'
+    });
+    const customCloudFrontDns = new cdk.CfnParameter(this, 'CustomCloudFrontDns', {
+      type: 'String',
+      description: 'DNS assigned to the Cloudfront serving the transcoded content',
+      default: ''
+    });
+    const acmCertificateArn = new cdk.CfnParameter(this, 'AcmCertificateArn', {
+      type: 'String',
+      description: 'AWS ACM certificate ARN for the customer DNS',
+      default: ''
+    });
+
     /**
      * Template metadata
      */
@@ -103,7 +132,10 @@ export class VideoOnDemand extends cdk.Stack {
               workflowTrigger.logicalId,
               glacier.logicalId,
               enableSns.logicalId,
-              enableSqs.logicalId
+              enableSqs.logicalId,
+              preserveFilePathInOutput.logicalId,
+              inputS3Bucket.logicalId,
+              outputS3Bucket.logicalId
             ]
           },
           {
@@ -116,6 +148,14 @@ export class VideoOnDemand extends cdk.Stack {
           {
             Label: { default: 'AWS Elemental MediaPackage' },
             Parameters: [enableMediaPackage.logicalId]
+          },
+          {
+            Label: { default: 'Amazon CloudFront' },
+            Parameters: [
+              customCloudFrontDns.logicalId,
+              acmCertificateArn.logicalId,
+              cloudFrontLogsBucket.logicalId
+            ]
           }
         ],
         ParameterLabels: {
@@ -142,6 +182,24 @@ export class VideoOnDemand extends cdk.Stack {
           },
           EnableSqs: {
             default: 'Enable SQS Messaging'
+          },
+          PreserveFilePathInOutput: {
+            default: 'Preserve file path in output'
+          },
+          InputS3Bucket: {
+            default: 'Input S3 bucket name'
+          },
+          OutputS3Bucket: {
+            default: 'Output S3 bucket name'
+          },
+          CloudFrontLogsBucket: {
+            default: 'CloudFront logs S3 bucket name'
+          },
+          CustomCloudFrontDns: {
+            default: 'CloudFront custom DNS (optional)'
+          },
+          AcmCertificateArn: {
+            default: 'ACM Certificate ARN for custom DNS (optional, required if CloudFront custom DNS is provided)'
           }
         }
       }
@@ -171,6 +229,14 @@ export class VideoOnDemand extends cdk.Stack {
     const conditionEnableSqs = new cdk.CfnCondition(this, 'EnableSqsCondition', {
       expression: cdk.Fn.conditionEquals(enableSqs.valueAsString, 'Yes')
     });
+    const conditionPreserveFilePathInOutput = new cdk.CfnCondition(this, 'PreserveFilePathInOutputCondition', {
+      expression: cdk.Fn.conditionEquals(preserveFilePathInOutput.valueAsString, 'Yes')
+    });
+    const conditionCustomDns = new cdk.CfnCondition(this, 'CustomDnsCondition', {
+      expression: cdk.Fn.conditionNot(
+        cdk.Fn.conditionEquals(customCloudFrontDns.valueAsString, '')
+      )
+    });
 
 
     /**
@@ -178,163 +244,20 @@ export class VideoOnDemand extends cdk.Stack {
      */
 
     /**
-     * Logging bucket for S3 and CloudFront
+     * Buckets. xealth-terraform's cms_media_serving creates the input and output
+     * buckets with its s3-bucket module (encryption, versioning, TLS-only and
+     * access logging) and owns their policies, CORS and lifecycle rules. The
+     * stack only references them by name.
      */
-    const logsBucket = new s3.Bucket(this, 'Logs', {
-      objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
-      blockPublicAccess: new s3.BlockPublicAccess({
-        blockPublicAcls: true,
-        blockPublicPolicy: true,
-        ignorePublicAcls: true,
-        restrictPublicBuckets: true
-      }),
-      encryption: s3.BucketEncryption.S3_MANAGED,
-      versioned: true,
-      enforceSSL: true,
-    });
-    const cfnLogsBucket = logsBucket.node.findChild('Resource') as s3.CfnBucket;
-    cfnLogsBucket.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.RETAIN;
-    cfnLogsBucket.cfnOptions.updateReplacePolicy = cdk.CfnDeletionPolicy.RETAIN;
-
-    //cfn_nag
-    cfnLogsBucket.cfnOptions.metadata = {
-      cfn_nag: {
-        rules_to_suppress: [
-          {
-            id: 'W35',
-            reason: 'Used to store access logs for other buckets'
-          }, {
-            id: 'W51',
-            reason: 'Bucket does not need a bucket policy'
-          }
-        ]
-      }
-    };
-    //cdk_nag
-    NagSuppressions.addResourceSuppressions(
-      logsBucket,
-      [
-        {
-          id: 'AwsSolutions-S1', //same as cfn_nag rule W35
-          reason: 'Used to store access logs for other buckets'
-        }, {
-          id: 'AwsSolutions-S10',
-          reason: 'Bucket is private and is not using HTTP'
-        }
-      ]
-    );
+    const source = s3.Bucket.fromBucketName(this, 'Source', inputS3Bucket.valueAsString);
+    const destination = s3.Bucket.fromBucketName(this, 'Destination', outputS3Bucket.valueAsString);
+    const cloudFrontLogs = s3.Bucket.fromBucketName(this, 'CloudFrontLogs', cloudFrontLogsBucket.valueAsString);
 
     /**
-     * Source bucket for source video and jobsettings JSON files
-     */
-    const source = new s3.Bucket(this, 'Source', {
-      serverAccessLogsBucket: logsBucket,
-      serverAccessLogsPrefix: 'source-bucket-logs/',
-      blockPublicAccess: new s3.BlockPublicAccess({
-        blockPublicAcls: true,
-        blockPublicPolicy: true,
-        ignorePublicAcls: true,
-        restrictPublicBuckets: true
-      }),
-      encryption: s3.BucketEncryption.S3_MANAGED,
-      lifecycleRules: [
-        {
-          id: `${cdk.Aws.STACK_NAME}-soure-archive`,
-          tagFilters: {
-            [cdk.Aws.STACK_NAME]: 'GLACIER'
-          },
-          transitions: [
-            {
-              storageClass: s3.StorageClass.GLACIER,
-              transitionAfter: cdk.Duration.days(1)
-            }
-          ]
-        }, {
-          id: `${cdk.Aws.STACK_NAME}-source-deep-archive`,
-          tagFilters: {
-            [cdk.Aws.STACK_NAME]: 'DEEP_ARCHIVE'
-          },
-          transitions: [
-            {
-              storageClass: s3.StorageClass.DEEP_ARCHIVE,
-              transitionAfter: cdk.Duration.days(1)
-            }
-          ]
-        }
-      ],
-      versioned: true,
-      enforceSSL: true,
-    });
-    const cfnSource = source.node.findChild('Resource') as s3.CfnBucket;
-    cfnSource.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.RETAIN;
-    cfnSource.cfnOptions.updateReplacePolicy = cdk.CfnDeletionPolicy.RETAIN;
-
-    //cfn_nag
-    cfnSource.cfnOptions.metadata = {
-      cfn_nag: {
-        rules_to_suppress: [
-          {
-            id: 'W51',
-            reason: 'Bucket does not need a bucket policy'
-          }
-        ]
-      }
-    };
-    //cdk_nag
-    NagSuppressions.addResourceSuppressions(
-      source,
-      [
-        {
-          id: 'AwsSolutions-S10',
-          reason: 'Bucket is private and is not using HTTP'
-        }
-      ]
-    );
-
-    /**
-     * Destination bucket for workflow outputs
-     */
-    const destination = new s3.Bucket(this, 'Destination', {
-      serverAccessLogsBucket: logsBucket,
-      serverAccessLogsPrefix: 'destination-bucket-logs/',
-      blockPublicAccess: new s3.BlockPublicAccess({
-        blockPublicAcls: true,
-        blockPublicPolicy: true,
-        ignorePublicAcls: true,
-        restrictPublicBuckets: true
-      }),
-      encryption: s3.BucketEncryption.S3_MANAGED,
-      cors: [
-        {
-          allowedMethods: [s3.HttpMethods.GET],
-          allowedOrigins: ['*'],
-          allowedHeaders: ['*'],
-          maxAge: 3000
-        }
-      ],
-      versioned: true,
-      enforceSSL: true,
-    });
-    const cfnDestination = destination.node.findChild('Resource') as s3.CfnBucket;
-    cfnDestination.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.RETAIN;
-    cfnDestination.cfnOptions.updateReplacePolicy = cdk.CfnDeletionPolicy.RETAIN;
-
-    //cdk_nag
-    NagSuppressions.addResourceSuppressions(
-      destination,
-      [
-        {
-          id: 'AwsSolutions-S10',
-          reason: 'Bucket is private and is not using HTTP'
-        }
-      ]
-    );
-
-    /**
-     * CloudFront distribution.
-     * AWS Solutions Construct.
-     * Construct includes a logs bucket for the CloudFront distribution and a CloudFront
-     * OriginAccessIdentity which is used to restrict access to S3 from CloudFront.
+     * CloudFront distribution reading the output bucket through Origin Access
+     * Control. The bucket is not part of this stack, so CDK cannot add the read
+     * grant; Terraform adds it to the output bucket's policy using the
+     * CloudFrontDistributionArn output.
      */
     const cachePolicyName = `cp-${cdk.Aws.REGION}-${cdk.Aws.STACK_NAME}`;
 
@@ -346,36 +269,70 @@ export class VideoOnDemand extends cdk.Stack {
         'Access-Control-Request-Method',
         'Access-Control-Request-Headers'
       ),
-      maxTtl: cdk.Duration.seconds(0)
+      // Capped at a day, like xealth-terraform's media distribution: a video re-encoded at the same path
+      // (PreserveFilePathInOutput) can be served stale until then unless it is invalidated.
+      minTtl: cdk.Duration.seconds(0),
+      defaultTtl: cdk.Duration.days(1),
+      maxTtl: cdk.Duration.days(1),
+      enableAcceptEncodingGzip: true,
+      enableAcceptEncodingBrotli: true
     });
-    const distribution = new CloudFrontToS3(this, 'CloudFrontToS3', {
-      existingBucketObj: destination,
-      cloudFrontDistributionProps: {
-        defaultBehavior: {
-          allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
-          cachePolicy: cachePolicy,
-          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS
-        },
-        priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
-        logBucket: logsBucket,
-        logFilePrefix: 'cloudfront-logs/'
+    // Origin Shield in the bucket's region (Lacework 897).
+    const outputOrigin = origins.S3BucketOrigin.withOriginAccessControl(destination, {
+      originShieldEnabled: true,
+      originShieldRegion: cdk.Aws.REGION
+    });
+    const outputBehavior: cloudfront.BehaviorOptions = {
+      origin: outputOrigin,
+      allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
+      cachePolicy: cachePolicy,
+      compress: true,
+      viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS
+    };
+    const distribution = new cloudfront.Distribution(this, 'CloudFrontDistribution', {
+      defaultBehavior: outputBehavior,
+      // HLS and DASH manifests are text that CloudFront compresses. Lacework 877 reads Compress only on
+      // ordered behaviors, so the manifests get their own, otherwise identical to the default behavior.
+      additionalBehaviors: {
+        '*.m3u8': outputBehavior,
+        '*.mpd': outputBehavior
       },
-      insertHttpSecurityHeaders: false,
-      logS3AccessLogs: false
+      priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
+      enableLogging: true,
+      logBucket: cloudFrontLogs,
+      logFilePrefix: 'cloudfront-logs/'
     });
+
+    const cfnDistribution = distribution.node.defaultChild as cloudfront.CfnDistribution;
+    // CloudFront standard logging documents the global <bucket>.s3.amazonaws.com form; CDK writes the regional one.
+    cfnDistribution.addPropertyOverride(
+      'DistributionConfig.Logging.Bucket',
+      `${cloudFrontLogsBucket.valueAsString}.s3.amazonaws.com`
+    );
+    cfnDistribution.addPropertyOverride(
+      'DistributionConfig.Aliases',
+      cdk.Fn.conditionIf(
+        conditionCustomDns.logicalId,
+        [customCloudFrontDns.valueAsString],
+        cdk.Aws.NO_VALUE
+      )
+    );
+    cfnDistribution.addPropertyOverride(
+      'DistributionConfig.ViewerCertificate',
+      cdk.Fn.conditionIf(
+        conditionCustomDns.logicalId,
+        {
+          AcmCertificateArn: acmCertificateArn.valueAsString,
+          SslSupportMethod: 'sni-only',
+          MinimumProtocolVersion: 'TLSv1.2_2021',
+        },
+        cdk.Aws.NO_VALUE
+      )
+    );
 
     //cdk_nag
     NagSuppressions.addResourceSuppressions(
-      destination.policy!,
-      [
-        {
-          id: 'AwsSolutions-S10',
-          reason: 'Bucket is private and is not using HTTP'
-        }
-      ]
-    );
-    NagSuppressions.addResourceSuppressions(
-      distribution.cloudFrontWebDistribution,
+      distribution,
       [
         {
           id: 'AwsSolutions-CFR1',
@@ -388,7 +345,7 @@ export class VideoOnDemand extends cdk.Stack {
           reason: 'CloudFront automatically sets the security policy to TLSv1 when the distribution uses the CloudFront domain name'
         }, {
           id: 'AwsSolutions-CFR7',
-          reason: 'False alarm. The AWS-cloudfront-s3 solutions construct provides Origin-Access-Control by default.',
+          reason: 'False alarm. The origin uses S3BucketOrigin.withOriginAccessControl.',
         },
       ]
     );
@@ -425,6 +382,7 @@ export class VideoOnDemand extends cdk.Stack {
             'mediaconvert:CreateJobTemplate',
             'mediaconvert:DeletePreset',
             'mediaconvert:DeleteJobTemplate',
+            'mediaconvert:UpdateJobTemplate',
             'mediaconvert:DescribeEndpoints',
             'mediaconvert:ListJobTemplates',
             'mediaconvert:TagResource',
@@ -461,7 +419,7 @@ export class VideoOnDemand extends cdk.Stack {
           ]
         }),
         new iam.PolicyStatement({
-          resources: [`arn:${cdk.Aws.PARTITION}:cloudfront::${cdk.Aws.ACCOUNT_ID}:distribution/${distribution.cloudFrontWebDistribution.distributionId}`],
+          resources: [`arn:${cdk.Aws.PARTITION}:cloudfront::${cdk.Aws.ACCOUNT_ID}:distribution/${distribution.distributionId}`],
           actions: [
             'cloudfront:GetDistributionConfig',
             'cloudfront:UpdateDistribution'
@@ -512,7 +470,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const customResourceLambda = new lambda.Function(this, 'CustomResource', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       description: 'Used to deploy resources not supported by CloudFormation',
       environment: {
@@ -565,7 +523,9 @@ export class VideoOnDemand extends cdk.Stack {
         StackName: cdk.Aws.STACK_NAME,
         EndPoint: mediaConvertEndpoint.getAtt('EndpointUrl'),
         EnableMediaPackage: cdk.Fn.conditionIf(conditionEnableMediaPackage.logicalId, 'true', 'false'),
-        EnableNewTemplates: true
+        EnableNewTemplates: true,
+        // Changes whenever a template file changes, so a stack update re-applies the templates.
+        TemplateFingerprint: cdk.FileSystem.fingerprint('../custom-resource/lib/mediaconvert/templates')
       }
     });
 
@@ -579,7 +539,7 @@ export class VideoOnDemand extends cdk.Stack {
         StackName: cdk.Aws.STACK_NAME,
         GroupId: `${cdk.Aws.STACK_NAME}-packaging-group`,
         PackagingConfigurations: 'HLS,DASH,MSS,CMAF',
-        DistributionId: distribution.cloudFrontWebDistribution.distributionId,
+        DistributionId: distribution.distributionId,
         EnableMediaPackage: cdk.Fn.conditionIf(conditionEnableMediaPackage.logicalId, 'true', 'false')
       }
     });
@@ -603,6 +563,11 @@ export class VideoOnDemand extends cdk.Stack {
             's3:GetObject',
             's3:PutObject'
           ]
+        }),
+        // MediaConvert lists the policies on its own role; without this it logs AccessDenied in CloudTrail.
+        new iam.PolicyStatement({
+          resources: [mediaConvertRole.roleArn],
+          actions: ['iam:ListAttachedRolePolicies']
         }),
         new iam.PolicyStatement({
           resources: [`arn:${cdk.Aws.PARTITION}:execute-api:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:*`],
@@ -834,7 +799,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const errorHandlerLambda = new lambda.Function(this, 'ErrorHandlerLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-error-handler`,
       description: 'Captures and processes workflow errors',
@@ -944,7 +909,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const inputValidateLambda = new lambda.Function(this, 'InputValidateLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-input-validate`,
       description: 'Validates the input given to the workflow',
@@ -972,11 +937,13 @@ export class VideoOnDemand extends cdk.Stack {
           `${cdk.Aws.STACK_NAME}_Ott_720p_Avc_Aac_16x9_mvod_no_preset`,
           `${cdk.Aws.STACK_NAME}_Ott_720p_Avc_Aac_16x9_qvbr_no_preset`
         )}`,
-        CloudFront: distribution.cloudFrontWebDistribution.domainName,
+        CloudFront: distribution.distributionDomainName,
+        CustomCloudFrontDns: customCloudFrontDns.valueAsString,
         EnableMediaPackage: `${cdk.Fn.conditionIf(conditionEnableMediaPackage.logicalId, 'true', 'false')}`,
         InputRotate: 'DEGREE_0',
         EnableSns: `${cdk.Fn.conditionIf(conditionEnableSns.logicalId, 'true', 'false')}`,
         EnableSqs: `${cdk.Fn.conditionIf(conditionEnableSqs.logicalId, 'true', 'false')}`,
+        PreserveFilePathInOutput: `${cdk.Fn.conditionIf(conditionPreserveFilePathInOutput.logicalId, 'true', 'false')}`,
         AcceleratedTranscoding: acceleratedTranscoding.valueAsString
       },
       role: inputValidateRole,
@@ -1145,7 +1112,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const dynamoUpdateLambda = new lambda.Function(this, 'DynamoUpdateLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-dynamo`,
       description: 'Updates DynamoDB with event data',
@@ -1234,7 +1201,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const profilerLambda = new lambda.Function(this, 'ProfilerLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-profiler`,
       description: 'Sets an EncodeProfile based on mediainfo output',
@@ -1332,7 +1299,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const encodeLambda = new lambda.Function(this, 'EncodeLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-encode`,
       description: 'Creates a MediaConvert encode job',
@@ -1426,7 +1393,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const outputValidateLambda = new lambda.Function(this, 'OutputValidateLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-output-validate`,
       description: 'Parses MediaConvert job output',
@@ -1516,7 +1483,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const archiveSourceLambda = new lambda.Function(this, 'ArchiveSourceLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-archive-source`,
       description: 'Updates tags on source files to enable Glacier',
@@ -1609,7 +1576,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const sqsSendMessageLambda = new lambda.Function(this, 'SqsSendMessageLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-sqs-publish`,
       description: 'Publish the workflow results to an SQS queue',
@@ -1703,7 +1670,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const snsNotificationLambda = new lambda.Function(this, 'SnsNotificationLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-sns-notification`,
       description: 'Sends a notification when the encode job is completed',
@@ -1811,7 +1778,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const mediaPackageAssetsLambda = new lambda.Function(this, 'MediaPackageAssetsLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-media-package-assets`,
       description: 'Ingests an asset into MediaPackage-VOD',
@@ -1907,7 +1874,7 @@ export class VideoOnDemand extends cdk.Stack {
     );
 
     const stepFunctionsLambda = new lambda.Function(this, 'StepFunctionsLambda', {
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       handler: 'index.handler',
       functionName: `${cdk.Aws.STACK_NAME}-step-functions`,
       description: 'Creates a unique identifer (GUID) and executes the Ingest StateMachine',
@@ -2351,9 +2318,14 @@ export class VideoOnDemand extends cdk.Stack {
       exportName: `${cdk.Aws.STACK_NAME}:Destination`
     });
     new cdk.CfnOutput(this, 'CloudFrontDomainName', { // NOSONAR
-      value: distribution.cloudFrontWebDistribution.domainName,
+      value: distribution.distributionDomainName,
       description: 'CloudFront Domain Name',
       exportName: `${cdk.Aws.STACK_NAME}:CloudFront`
+    });
+    new cdk.CfnOutput(this, 'CloudFrontDistributionArn', { // NOSONAR
+      value: distribution.distributionArn,
+      description: 'ARN of the CloudFront distribution. xealth-terraform grants it s3:GetObject in the output bucket policy (Origin Access Control).',
+      exportName: `${cdk.Aws.STACK_NAME}:CloudFrontDistributionArn`
     });
     new cdk.CfnOutput(this, 'AnonymizedMetricUUID', { // NOSONAR
       value: uuid.getAttString('UUID'),
